@@ -1,0 +1,8 @@
+# Scripts must keep LF line endings: a CRLF copy of the original macOS script fails in zsh with
+# "command not found: ^M" (see docs/CHANGES-AND-EVIDENCE.md, change C1).
+*.zsh text eol=lf
+*.sh  text eol=lf
+*.py  text eol=lf
+*.ps1 text eol=crlf
+*.plist text eol=lf
+*.md  text eol=lf

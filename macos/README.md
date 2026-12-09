@@ -18,15 +18,26 @@ verification errors.
 * Inspects `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `PIP_CERT`, `CERT_PATH`, `NODE_EXTRA_CA_CERTS`,
   `npm_config_cafile`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` and `CARGO_HTTP_CAINFO` in the current process, `~/.zshenv`,
   `~/.zprofile` and `~/.zshrc`, plus `cafile` in `~/.npmrc`.
-* Discovers CA bundle files via Homebrew locations, `certifi` from every Python it can find (system, venv, pyenv,
-  conda), and a recursive search of the search roots.
+* Discovers CA bundle files from the places tools are actually configured: the variables above, `~/.curlrc`, git and
+  pip config, Homebrew locations, and `certifi` in every Python it can find (system, venv, pyenv, conda, pipx, uv).
+  A recursive filesystem search is opt-in (`--deep-scan`).
+* Fixes **Java truststores** (`cacerts`, via `keytool`, alias `zscaler-<fingerprint>`) for JDKs found in the usual
+  locations; `--no-java` turns this off.
+* Leaves **project files** alone: bundles inside a git work tree or a Docker build context are skipped (installed
+  copies such as `site-packages` are not). `--allow-project-files` overrides.
+* **Every change is journaled** (`journal.jsonl`) with a backup, and `restore` undoes it.
+* **Optional trust anchor:** `trusted_fingerprints.txt` lists the SHA-256 fingerprints of the Zscaler certs to trust.
+  The fingerprint is a hash of the certificate itself, so it is identical on every machine in your org and changes
+  only when Zscaler rotates the CA (list both during a rotation).
 * Compares certificates by SHA-256 fingerprint so already-present certificates are not duplicated.
 * Supports Scan mode (`--mode Scan`, the default) and Fix mode (`--mode Fix`).
 * Creates timestamped backups before modifying any bundle, writes files atomically, and writes detailed logs.
 * Only modifies files made entirely of CA certificates. It always skips files inside `.app` bundles or system
   locations, files containing private keys, leaf certificates, and files it has no permission to write.
-* `build` creates a combined bundle (macOS system roots plus the Zscaler certs), `env` writes the CA variables to
-  `~/.zshenv`, and `hook` adds optional wrappers for `brew`, `pip`, `pip3` and `uv`.
+* `build` creates a combined bundle (base roots + Zscaler certs + the CAs from the bundles the developer already uses,
+  so nothing they trusted before is lost). `env` adds one loader line to `~/.zshenv` that sources a generated file
+  which only sets variables that are not already set and are not decided by `~/.curlrc` / git / pip config.
+  `export` writes only the Zscaler certs for containers. `hook` adds optional wrappers for `brew`, `pip`, `pip3` and `uv`.
 * Writes a machine-readable `status.env` and ships Jamf scripts for deployment and fleet monitoring.
 
 ## Standalone or Jamf
@@ -53,6 +64,10 @@ verification errors.
   (deleted after 30 days, see `--keep-days`)
 * Combined bundle: `~/Library/Application Support/ZscalerCaSync/zscaler-combined-ca.pem`
 * Status file: `~/Library/Application Support/ZscalerCaSync/status.env`
+* Change journal: `~/Library/Application Support/ZscalerCaSync/journal.jsonl`
+* Fingerprint allowlist (optional): `~/Library/Application Support/ZscalerCaSync/trusted_fingerprints.txt`
+* Generated env file: `~/Library/Application Support/ZscalerCaSync/env.sh`
+* Docker export: `~/Library/Application Support/ZscalerCaSync/zscaler-ca.pem`
 
 ## Usage
 
@@ -81,11 +96,38 @@ chmod +x zscaler_ca_sync.zsh
 ```
 
 Open a new terminal afterwards. Run `./zscaler_ca_sync.zsh <command> --help` for all options (`build`, `sync`,
-`env`, `hook`).
+`env`, `hook`, `restore`, `export`, `fingerprints`).
 
-By default `sync` skips `~/Library`, `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Movies`, `~/Music` and
-`~/Pictures` to avoid macOS privacy prompts. Pass specific folders as arguments, or use
-`--scan-protected-folders`, to include them.
+### Undo changes
+
+```zsh
+./zscaler_ca_sync.zsh restore --list            # what can be undone
+./zscaler_ca_sync.zsh restore --last --dry-run  # preview
+./zscaler_ca_sync.zsh restore --last            # undo the most recent run (--run ID, --file PATH also work)
+```
+
+A file modified after our change (for example by `pip install -U certifi`) is skipped unless you add `--force`.
+
+### Pin the trust anchor (recommended)
+
+```zsh
+./zscaler_ca_sync.zsh fingerprints          # review; compare with the Zscaler admin portal
+./zscaler_ca_sync.zsh fingerprints --write  # or deploy trusted_fingerprints.txt to every Mac with Jamf
+```
+
+### Docker containers on a ZCC host
+
+Containers are never modified. Export the Zscaler certs and mount or copy them in:
+
+```zsh
+./zscaler_ca_sync.zsh export
+docker run -v "$HOME/Library/Application Support/ZscalerCaSync/zscaler-ca.pem":/usr/local/share/ca-certificates/zscaler.crt:ro IMAGE sh -c 'update-ca-certificates && your-command'
+# Dockerfile: COPY zscaler-ca.pem /usr/local/share/ca-certificates/zscaler.crt  &&  RUN update-ca-certificates
+```
+
+`sync` only looks at known locations by default. `--deep-scan` (or passing folders as arguments) also searches the
+filesystem; it skips `~/Library`, `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Movies`, `~/Music` and `~/Pictures`
+unless `--scan-protected-folders` is given.
 
 ## Exit codes
 
@@ -106,5 +148,5 @@ checklist.
 
 ## Status
 
-Tested in a Linux sandbox (zsh 5.9, stubbed macOS `security` command, 43 automated checks). **Not yet tested on real
+Tested in a Linux sandbox (zsh 5.9, stubbed macOS `security` command, 72 automated checks covering build, allowlist, journal/restore, project-file skipping, env loader, export and Java keystores; not covered: write-permission failures as a non-admin user). **Not yet tested on real
 macOS or Jamf.** Pilot on a few Macs before wider rollout.

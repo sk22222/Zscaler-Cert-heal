@@ -1,0 +1,84 @@
+== build
+  ok   build exit 0
+  ok   bundle has Zscaler root+intermediate
+  ok   bundle does NOT contain login-keychain fake 'Zscaler' cert (no allowlist)
+  ok   user's internal CA merged
+  ok   user's leaf cert NOT merged (count: pub+corp+zroot+zint=4)
+  ok   status.env build_result=OK
+== build with allowlist
+  ok   allowlist build exit 0
+  ok   only allowlisted cert added (root yes, intermediate no)
+  ok   with allowlist, fingerprint decides (fake accepted only because its fp listed; root dropped)
+  ok   allowlist matching nothing -> exit 2
+  ok   bundle left untouched on failure
+  ok   status NO_ZSCALER_CERT
+== sync scan/fix + journal + restore
+  ok   scan exit 0
+  ok   scan did not modify
+  ok   scan reports MISSING
+  ok   status MISSING:n
+  ok   fix exit 0
+  ok   fix appended both Zscaler certs
+  ok   original CA entries still present
+  ok   journal has append-certs entry
+  ok   backup exists and equals original
+  ok   second fix is a no-op (idempotent, no new journal line)
+  ok   restore --list names run
+  ok   dry-run changes nothing
+  ok   restore refuses file modified after our change
+  ok   restore --force restores original
+  ok   restoring twice finds nothing (exit 1)
+  ok   restore --file undoes latest change
+== safety filters
+  ok   .app bundle untouched
+  ok   file in git work tree untouched
+  ok   file in Docker build context untouched
+  ok   site-packages certifi inside a git repo IS fixed
+  ok   bundle with leaf cert skipped
+  ok   file with private key skipped
+  ok   plain CA-only bundle fixed
+  ok   git work tree shows only untracked (no modification of tracked)
+  ok   --allow-project-files modifies project files
+  ok   .app still untouched with --allow-project-files
+== default scope vs --deep-scan
+  ok   default scope does not sweep $HOME
+  ok   --deep-scan finds and fixes it
+== backup prune keeps the only backup of a changed file
+  ok   old unrelated backup run pruned
+  ok   backup of still-changed file kept
+  ok   and restore still works afterwards
+== no Zscaler cert
+  ok   sync exit 1 when no Zscaler cert
+== env (.zshenv loader, non-clobber)
+  ok   env --write ok
+  ok   .zshenv has loader, keeps old content
+  ok   env.sh uses non-clobber :=
+  ok   .zshenv not filled with 8 exports
+  ok   preset REQUESTS_CA_BUNDLE preserved, SSL_CERT_FILE filled (/my/own.pem|/tmp/tmp.Jjk7oKs1H2/home/Library/Application Support/ZscalerCaSync/zscaler-combined-ca.pem)
+  ok   missing bundle -> loader sets nothing
+  ok   env --write twice: unchanged, one block
+  ok   restore removes our block, keeps FOO
+  ok   curl/git config present -> those vars left out
+  ok   symlinked .zshenv not modified
+  ok   --follow-symlink modifies target
+  ok   launchctl setenv called
+== hook uses journal too
+  ok   hook block written
+  ok   hook restore
+== export / fingerprints
+  ok   export exit 0, only Zscaler certs
+  ok   fingerprints lists both Zscaler certs with source
+  ok   fingerprints --write creates allowlist
+  ok   refuses to overwrite
+== Java truststores
+  ok   java scan reports missing, no change
+  ok   java fix exit 0
+  ok   keytool lists both Zscaler aliases
+  ok   public CA entry preserved
+  ok   java journal entry
+  ok   java second run idempotent
+  ok   java restore returns original keystore
+  ok   --no-java leaves truststore alone
+  ok   custom keystore password -> skipped with warning, not damaged
+  ok   ZCS_JAVA_STOREPASS honored
+== summary: PASS=72 FAIL=0

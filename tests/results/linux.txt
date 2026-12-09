@@ -1,0 +1,62 @@
+== build
+  ok   build exit 0
+  ok   bundle has Zscaler root+int
+  ok   internal CA merged, leaf not (pub+zroot+zint+corp=4)
+  ok   status build OK
+  ok   allowlist: only root
+  ok   allowlist matching nothing -> exit 2, bundle untouched
+  ok   no source certs -> exit 2
+== sync/fix/restore
+  ok   scan exit 0, file unchanged
+  ok   scan logged MISSING
+  ok   fix exit 0, both certs appended, originals kept
+  ok   journal entry and backup equal original
+  ok   idempotent
+  ok   restore --list shows run
+  ok   dry run changes nothing
+  ok   refuses modified file (exit 4)
+  ok   --force restores
+  ok   second restore -> nothing (exit 1)
+  ok   restore --file
+== safety
+  ok   AppImage untouched
+  ok   git work tree untouched
+  ok   Docker context untouched
+  ok   venv certifi (found by default, inside a repo) fixed
+  ok   leaf bundle skipped
+  ok   private key file skipped
+  ok   plain CA bundle fixed
+  ok   --allow-project-files
+== default scope / deep scan / prune / no cert
+  ok   no sweep by default
+  ok   --deep-scan fixes it
+  ok   old unrelated backup pruned, needed one kept
+  ok   restore after prune works
+  ok   sync exit 1 when no Zscaler cert
+== env loader
+  ok   env --write ok
+  ok   env.sh non-clobber
+  ok   preset var kept, other filled (/my/own.pem|/tmp/tmp.teCL1rGxSK/lhome/.local/share/zscaler-ca-sync/zscaler-combined-ca.pem)
+  ok   missing bundle -> sets nothing
+  ok   second write: one block per file
+  ok   restore removes loader, keeps FOO
+  ok   .curlrc cacert -> CURL_CA_BUNDLE left out
+  ok   symlinked .bashrc untouched
+  ok   no profiles existed -> .profile created, restore deletes it
+  ok   restore removed created file
+== export / fingerprints / schedule / status
+  ok   export only Zscaler
+  ok   fingerprints lists both
+  ok   fingerprints --write
+  ok   refuses overwrite
+  ok   schedule prints units
+  ok   status runs
+  ok   version
+== Java
+  ok   java scan: missing, unchanged
+  ok   java fix: 2 aliases, original kept
+  ok   java idempotent
+  ok   java restore
+  ok   --no-java
+  ok   custom password skipped
+== summary: PASS=54 FAIL=0
