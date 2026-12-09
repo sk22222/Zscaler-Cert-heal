@@ -1,0 +1,52 @@
+== build
+  ok   build exit 0
+  ok   bundle has Zscaler root+int
+  ok   bundle: pub + 2 zscaler + corp merged, leaf not = 4
+  ok   status OK
+  ok   allowlist: only root
+  ok   allowlist matches nothing -> exit 2, bundle untouched
+== sync/fix/restore
+  ok   scan exit 0, unchanged
+  ok   fix: both appended, originals kept
+  ok   journal + backup equal original
+  ok   idempotent
+  ok   restore -List
+  ok   dry run
+  ok   refuses modified file (exit 4)
+  ok   -Force restores
+  ok   second restore: exit 1
+  ok   restore -File
+  ok   no BOM in written bundle
+== safety
+  ok   packaged app untouched
+  ok   git work tree untouched
+  ok   Docker context untouched
+  ok   venv certifi in a repo fixed (found by default)
+  ok   leaf bundle skipped
+  ok   private key file skipped
+  ok   plain CA bundle fixed
+  ok   -AllowProjectFiles
+== deep scan / prune / no cert
+  ok   no sweep by default
+  ok   -SearchRoots fixes it
+  ok   prune: old unrelated gone, needed kept
+  ok   restore after prune
+  ok   exit 1 without Zscaler cert
+== env (User scope) / export / fingerprints / status / schedule
+  ok   env -Write runs
+  ok   preset var left alone (logged)
+  ok   journal has env-var entries for the others
+  ok   restore -List shows env-var
+  ok   export only Zscaler
+  ok   fingerprints lists both
+  ok   fingerprints -Write
+  ok   refuses overwrite
+  ok   status runs
+  ok   schedule prints the task
+== Java
+  ok   java scan: missing, unchanged
+  ok   java fix: 2 aliases, original kept
+  ok   java idempotent
+  ok   java restore
+  ok   -NoJava
+== summary: PASS=45 FAIL=0

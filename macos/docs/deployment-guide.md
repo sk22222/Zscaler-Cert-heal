@@ -23,7 +23,11 @@ It never touches files inside `.app` bundles or system locations, files that con
 | Script | `/usr/local/share/ZscalerCaSync/zscaler_ca_sync.zsh` | root:wheel, 755 |
 | LaunchAgent (scheduler) | `/Library/LaunchAgents/com.yourcompany.zscalercasync.plist` | root:wheel, 644; runs as the logged-in user |
 | Combined bundle | `~/Library/Application Support/ZscalerCaSync/zscaler-combined-ca.pem` | user |
-| Env block | `~/.zshenv` (between `ZscalerCaSync env` markers; previous copy saved as `.zshenv.zscalersync.bak`) | user |
+| Env loader | one line in `~/.zshenv` (between `ZscalerCaSync env` markers) that sources the generated `env.sh` below | user |
+| Generated env file | `~/Library/Application Support/ZscalerCaSync/env.sh` (only sets variables that are not already set) | user |
+| Change journal | `~/Library/Application Support/ZscalerCaSync/journal.jsonl` (one line per change; drives `restore`) | user |
+| Fingerprint allowlist (optional) | `~/Library/Application Support/ZscalerCaSync/trusted_fingerprints.txt` | user |
+| Docker export | `~/Library/Application Support/ZscalerCaSync/zscaler-ca.pem` (Zscaler certs only) | user |
 | Backups of fixed files | `~/Library/Application Support/ZscalerCaSync/Backups/<run-id>/` (deleted after 30 days) | user |
 | Log | `~/Library/Logs/ZscalerCaSync/zscaler_ca_sync.log` (rotated to `.log.1` once it passes 1 MB) | user |
 | Status file (read by the Jamf extension attributes) | `~/Library/Application Support/ZscalerCaSync/status.env` | user |
@@ -55,9 +59,12 @@ Run `zscaler_ca_sync.zsh <command> --help` for details.
 
 | Command | Purpose | Key options |
 | --- | --- | --- |
-| `build` | Build or refresh the combined bundle | `--output`, `--pattern`, `--base`, `--apply-env`, `--quiet` |
-| `sync` | Scan or fix individual CA bundles | `--mode Scan\|Fix`, `--pattern`, `--keep-days N`, `--quiet`, `--scan-protected-folders`, optional root dirs |
-| `env` | Print or write the env-variable block | `--write`, `--bundle`, `--file`, `--launchctl` |
+| `build` | Build or refresh the combined bundle (base roots + Zscaler certs + the CAs from bundles the user already uses) | `--output`, `--pattern`, `--base`, `--allowlist`, `--include-enterprise-cas`, `--apply-env`, `--quiet` |
+| `sync` | Scan or fix individual CA bundles and Java truststores | `--mode Scan\|Fix`, `--pattern`, `--allowlist`, `--keep-days N`, `--quiet`, `--deep-scan`, `--allow-project-files`, `--no-java`, `--scan-protected-folders`, optional root dirs |
+| `env` | Write (or print) the `.zshenv` loader and generated `env.sh` | `--write`, `--bundle`, `--file`, `--launchctl`, `--follow-symlink` |
+| `restore` | Undo recorded changes | `--list`, `--last`, `--run ID`, `--file PATH`, `--dry-run`, `--force` |
+| `export` | Write only the Zscaler certs (for Docker) | `--output`, `--pattern`, `--allowlist` |
+| `fingerprints` | List or save the SHA-256 fingerprints to trust | `--pattern`, `--write` |
 | `hook` | Print or write shell wrappers for brew/pip/pip3/uv | `--write`, `--file` |
 
 **Exit codes**
@@ -73,7 +80,13 @@ Run `zscaler_ca_sync.zsh <command> --help` for details.
 **Defaults worth knowing**
 
 - `sync` defaults to **Scan** (report only). Nothing is modified unless you pass `--mode Fix`.
-- `sync` skips `~/Library`, `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Movies`, `~/Music` and `~/Pictures`, so macOS doesn't show privacy prompts. Use `--scan-protected-folders` only if the caller has Full Disk Access, or pass specific project folders as positional arguments.
+- `sync` only inspects **known locations**: variables and rc files, `~/.curlrc`, git and pip config, Homebrew, `certifi` in every Python (system, pyenv, conda, project `.venv`, pipx, uv) and Java truststores. The filesystem sweep is opt-in (`--deep-scan`, or pass folders as arguments); it skips `~/Library` and the privacy folders (`~/Desktop`, `~/Documents`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`) unless `--scan-protected-folders` is given and the caller has Full Disk Access.
+- **Project files are skipped**: a bundle inside a git work tree or a folder with a Dockerfile / compose file is logged as `[SKIP]` so repos stay clean and the corporate CA is not baked into images. Installed copies (`site-packages`, Homebrew Cellar, pyenv, conda) are always in scope. `--allow-project-files` overrides.
+- **Java**: `cacerts` in JDKs found under `/Library/Java/JavaVirtualMachines`, `~/Library/Java/JavaVirtualMachines`, Homebrew `openjdk*`, SDKMAN, jenv, asdf, Gradle JDKs and `$JAVA_HOME` get the missing certs through `keytool` (alias `zscaler-<first 12 hex of fingerprint>`, imported into a copy, verified, then swapped in). A keystore with a non-default password is skipped with a warning (set `ZCS_JAVA_STOREPASS` for a fleet-wide custom one); a root-owned JDK is `[NO-WRITE]`. Use `--no-java` to skip.
+- **Trust anchor**: with `trusted_fingerprints.txt` present, the SHA-256 fingerprint is the only test and all three keychains are read. Without it, any non-expired certificate whose subject matches `--pattern` is trusted, from the **system keychains only** (the user-writable login keychain is ignored). The fingerprint is a hash of the certificate itself, so it is the same on every machine in your org and changes only when your Zscaler admin rotates the CA; list both old and new during a rotation. Get the values with `fingerprints`, compare them with the Zscaler admin portal, and deploy the file with Jamf.
+- **Environment variables never override the developer.** `env --write` adds one line to `~/.zshenv`. The generated `env.sh` uses `: ${VAR:=bundle}`, so a variable that is already set keeps its value; it leaves out `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `PIP_CERT` when `~/.curlrc`, git config or `pip.conf` already decide; it does nothing if the bundle file is missing; and it refuses to touch a symlinked `~/.zshenv` (dotfiles repo) unless `--follow-symlink`. `build` merges the CA certs from every bundle the user already points tools at, so switching a tool to the combined bundle never removes trust it had (internal CAs).
+- **Every change is journaled and undoable** (see section 9).
+- **Docker**: containers are never modified. On a host with ZCC, run `export` and mount or `COPY` `zscaler-ca.pem` to `/usr/local/share/ca-certificates/zscaler.crt`, then `update-ca-certificates`.
 - A bundle the user has no permission to write (for example, a root-owned `certifi` file under `/usr/local`) is logged as `[NO-WRITE]` and left unchanged. It is not an error and does not fail the policy, but it keeps the sync status at `MISSING:<n>` so support can see it.
 - The shell **hooks** (`hook --write`) are optional. In a managed fleet the scheduled job replaces them, so don't deploy them unless you want refreshes right after `brew`/`pip` installs.
 
@@ -330,15 +343,14 @@ Set Jamf parameter `$7` in the wrapper to an HTTPS URL. When a run fails (non-ze
 Per user:
 
 1. Stop the agent: `launchctl bootout gui/$(id -u)/com.yourcompany.zscalercasync`.
-2. Remove the env block from `~/.zshenv` (everything between the `ZscalerCaSync env` markers), or restore `~/.zshenv.zscalersync.bak`.
-3. Restore a fixed file from `~/Library/Application Support/ZscalerCaSync/Backups/<run-id>/`. Backup file names are the original full path with `/` replaced by `_`.
-4. Delete `~/Library/Application Support/ZscalerCaSync/` and `~/Library/Logs/ZscalerCaSync/`.
+2. Undo changes with the tool: `zscaler_ca_sync.zsh restore --list`, then `restore --last --dry-run`, then `restore --last` (or `--run ID`, `--file PATH`). This covers fixed bundles, Java truststores and the `~/.zshenv` / `~/.zshrc` blocks. A file that changed after our edit (for example a `certifi` upgrade) is skipped unless you add `--force`. If the tool itself is gone, backups are in `~/Library/Application Support/ZscalerCaSync/Backups/<run-id>/` (file name = original path with `/` replaced by `_`); `journal.jsonl` lists the original path of each.
+3. Delete `~/Library/Application Support/ZscalerCaSync/` and `~/Library/Logs/ZscalerCaSync/`.
 
 Fleet-wide: remove the policies from scope, then deploy a package or script that deletes `/usr/local/share/ZscalerCaSync/` and `/Library/LaunchAgents/com.yourcompany.zscalercasync.plist`.
 
 ## 10. Security notes and known limits
 
-- **What gets trusted.** The script treats any non-expired certificate whose subject matches `--pattern` (default `Zscaler`) in the system **or the user's login keychain** as a Zscaler cert. A user can add certificates to their own login keychain. Consider tightening the pattern (for example, `"Zscaler Root CA"`) and, if your policy requires it, adding a fingerprint allowlist.
+- **What gets trusted.** Deploy `trusted_fingerprints.txt` (see section 4). Without it the script falls back to subject matching in the system keychains only, which a local admin could spoof.
 - **Apps with their own certs.** Files inside signed `.app` bundles are deliberately left alone, so Electron and other self-contained apps that ship their own CA list need vendor-specific configuration.
 - **Homebrew.** `brew upgrade ca-certificates` and similar commands overwrite patched files. The daily job and the Self Service button are what keep it repaired.
 - **Native Keychain trust** (pip `truststore`, `UV_NATIVE_TLS=1`, Node `NODE_USE_SYSTEM_CA=1`) is not configured by this tool. Evaluate it separately in a pilot.
@@ -348,7 +360,7 @@ Fleet-wide: remove the policies from scope, then deploy a package or script that
 
 ## 11. What was tested
 
-The checks ran in a Linux sandbox with zsh 5.9, real `openssl` and Python, a stub `security` command serving a fake Keychain, and a real unprivileged user with a `/Users/<name>` home. The Jamf wrapper ran with only its macOS-specific lines substituted (`stat` for the console user, `launchctl asuser`, `osascript`). All 43 checks passed on three consecutive runs.
+The first 43 checks (core fixing, Jamf wrapper, EAs, upload) ran in a Linux sandbox with zsh 5.9, real `openssl` and Python, a stub `security` command serving a fake Keychain, and a real unprivileged user with a `/Users/<name>` home. The Jamf wrapper ran with only its macOS-specific lines substituted (`stat` for the console user, `launchctl asuser`, `osascript`). All 43 passed on three consecutive runs. A second suite of 72 checks was added for version 2 (below) and passed.
 
 | Area | What was checked |
 | --- | --- |
@@ -359,7 +371,13 @@ The checks ran in a Linux sandbox with zsh 5.9, real `openssl` and Python, a stu
 | Upload (change 4) | A failed run posts a header plus only that run's log, with `/Users/<name>` redacted. Nothing uploads on success. An unreachable URL warns without changing the exit code. |
 | Log rotation | A log over 1 MB rotates to `.log.1`. |
 
+**Version 2 additions (72 checks, same sandbox):** build merges a user's bundle and drops its leaf cert; allowlist selects by fingerprint and a name-spoofing cert in the login keychain is ignored without one; an allowlist that matches nothing gives exit 2 and leaves the bundle untouched; scan changes nothing; fix backs up, journals and is idempotent; `restore` (dry run, refusal when the file changed, `--force`, `--file`, double restore); `.app`, git work tree, Docker context, leaf and private-key files skipped while `site-packages` inside a repo is fixed; `--allow-project-files`; default scope does not sweep `$HOME` while `--deep-scan` does; backup pruning keeps the only backup of a changed file; env loader keeps a preset variable, stays inert without the bundle, honors `.curlrc` and git config, refuses a symlinked `.zshenv`, and is undone by `restore`; `hook` restore; `export` and `fingerprints`; a real JDK `keytool` truststore (scan, fix, idempotent, restore, `--no-java`, wrong password skipped, `ZCS_JAVA_STOREPASS`).
+
 **Not tested** (needs a real Mac or Jamf):
+
+- `[NO-WRITE]` handling for an unprivileged user in the v2 suite (the sandbox runs as root).
+- How Apple's own curl, Python and git react to these environment variables.
+- Docker itself (only the export file).
 
 - Real macOS `security` output and Keychain trust settings.
 - `launchctl asuser`, the LaunchAgent and the package postinstall.
